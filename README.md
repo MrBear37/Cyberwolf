@@ -25,4 +25,3 @@ cd Cyberwolf
 python -m venv .venv
 source .venv/bin/activate
 pip install rich
-E
