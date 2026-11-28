@@ -1,0 +1,254 @@
+import json
+import socket
+from pathlib import Path
+from datetime import datetime, timezone
+
+from cyberwolf.modules.web_scanner import scan_website
+from cyberwolf.modules.dns_intelligence import scan_domain
+from cyberwolf.modules.ip_intelligence import scan_ip
+from cyberwolf.modules.ssl_tls_intelligence import scan_tls
+from cyberwolf.modules.email_security_intelligence import scan_email_security
+
+from cyberwolf.core.report_engine import save_report
+from cyberwolf.core.finding_engine import build_analysis
+from cyberwolf.core.target_validator import (
+    validate_target,
+    TargetValidationError
+)
+
+
+REPORT_DIR = Path("reports")
+
+
+def load_new_report(previous_files):
+    current_files = set(REPORT_DIR.glob("*.json"))
+    new_files = current_files - previous_files
+
+    if not new_files:
+        return None
+
+    latest_file = max(
+        new_files,
+        key=lambda file: file.stat().st_mtime
+    )
+
+    try:
+        with latest_file.open("r", encoding="utf-8") as file:
+            return json.load(file)
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def get_module_status(result):
+    if isinstance(result, dict):
+        if result.get("status") in ("FAILED", "ERROR"):
+            return result["status"]
+
+    return "COMPLETED"
+
+
+def run_module(name, function, target):
+    print(f"\n{'=' * 50}")
+    print(f"CYBERWOLF MODULE: {name}")
+    print(f"{'=' * 50}")
+
+    REPORT_DIR.mkdir(exist_ok=True)
+    previous_files = set(REPORT_DIR.glob("*.json"))
+
+    try:
+        result = function(target)
+
+        if result is not None:
+            return {
+                "status": get_module_status(result),
+                "result": result
+            }
+
+        report = load_new_report(previous_files)
+
+        if report is not None:
+            return {
+                "status": get_module_status(report),
+                "result": report
+            }
+
+        return {
+            "status": "NO_DATA",
+            "result": None
+        }
+
+    except Exception as error:
+        print(f"[!] Module error: {error}")
+
+        return {
+            "status": "ERROR",
+            "error": str(error)
+        }
+
+
+def resolve_target_ip(domain):
+    try:
+        addresses = socket.getaddrinfo(
+            domain,
+            None,
+            family=socket.AF_INET,
+            type=socket.SOCK_STREAM
+        )
+
+        for item in addresses:
+            ip = item[4][0]
+
+            if ip:
+                return ip
+
+    except socket.gaierror:
+        return None
+
+    return None
+
+
+def run_unified_analysis(target):
+    try:
+        validated = validate_target(target)
+    except TargetValidationError as error:
+        print(f"\n[!] Target rejected: {error}")
+        return None
+
+    domain = validated["domain"]
+
+    print("\n[+] CYBERWOLF UNIFIED ANALYSIS")
+    print("[+] Target:", domain)
+    print("[+] Public IP addresses:", ", ".join(validated["addresses"]))
+    print("[+] Target validation: PASSED")
+    print("[+] Starting all analysis modules...")
+
+    modules = {}
+
+    # 1. Web Scanner
+    web_result = run_module(
+        "Web Scanner",
+        scan_website,
+        f"https://{domain}"
+    )
+
+    if web_result["status"] == "COMPLETED":
+        raw_result = web_result.get("result")
+
+        if isinstance(raw_result, dict) and "url" in raw_result:
+            try:
+                filename, risk = save_report(raw_result)
+                web_result["report"] = str(filename)
+                web_result["risk"] = risk
+            except Exception as error:
+                web_result["report_error"] = str(error)
+
+    modules["web_scanner"] = web_result
+
+    # 2. DNS Intelligence
+    modules["dns_intelligence"] = run_module(
+        "DNS Intelligence",
+        scan_domain,
+        domain
+    )
+
+    # 3. IP Intelligence
+    target_ip = resolve_target_ip(domain)
+
+    if target_ip:
+        print(f"\n[+] Resolved IPv4: {target_ip}")
+
+        modules["ip_intelligence"] = run_module(
+            "IP Intelligence",
+            scan_ip,
+            target_ip
+        )
+    else:
+        modules["ip_intelligence"] = {
+            "status": "SKIPPED",
+            "reason": "Could not resolve an IPv4 address."
+        }
+
+    # 4. SSL/TLS Intelligence
+    modules["ssl_tls_intelligence"] = run_module(
+        "SSL/TLS Intelligence",
+        scan_tls,
+        domain
+    )
+
+    # 5. Email Security Intelligence
+    modules["email_security_intelligence"] = run_module(
+        "Email Security Intelligence",
+        scan_email_security,
+        domain
+    )
+
+    # 6. Finding and Risk Engine
+    analysis = build_analysis(modules)
+
+    completed = sum(
+        1 for item in modules.values()
+        if item.get("status") == "COMPLETED"
+    )
+
+    report = {
+        "tool": "Cyberwolf",
+        "version": "1.1.0",
+        "report_type": "Unified Security Analysis",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "target": {
+            "domain": domain,
+            "resolved_ipv4": target_ip
+        },
+        "execution_summary": {
+            "total_modules": len(modules),
+            "completed_modules": completed,
+            "other_statuses": len(modules) - completed
+        },
+        "modules": modules,
+        "analysis": analysis
+    }
+
+    REPORT_DIR.mkdir(exist_ok=True)
+
+    timestamp = datetime.now(timezone.utc).strftime(
+        "%Y%m%d_%H%M%S"
+    )
+
+    filename = REPORT_DIR / f"unified_{timestamp}.json"
+
+    with filename.open("w", encoding="utf-8") as file:
+        json.dump(report, file, indent=4, ensure_ascii=False)
+
+    risk = analysis["risk_assessment"]
+
+    print("\n" + "=" * 50)
+    print("CYBERWOLF FINDING & RISK ANALYSIS")
+    print("=" * 50)
+
+    print("Target:", domain)
+    print("Completed modules:", completed, "/", len(modules))
+    print("Findings:", risk["finding_count"])
+    print("Risk Score:", risk["score"], "/ 100")
+    print("Risk Level:", risk["level"])
+
+    print("\n--- SEVERITY SUMMARY ---")
+
+    for severity, count in risk["severity_counts"].items():
+        print(f"{severity}: {count}")
+
+    print("\n--- SECURITY FINDINGS ---")
+
+    if analysis["findings"]:
+        for finding in analysis["findings"]:
+            print(
+                f"\n[{finding['severity']}] "
+                f"{finding['id']} - {finding['title']}"
+            )
+            print("Evidence:", finding["evidence"])
+            print("Recommendation:", finding["recommendation"])
+    else:
+        print("[+] No findings generated by current detection rules.")
+
+    print(f"\n[+] Unified report saved: {filename}")
+
+    return report
