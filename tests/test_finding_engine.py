@@ -264,7 +264,64 @@ class TestFindingEngine(unittest.TestCase):
         self.assertEqual(get_result(None), {})
         self.assertEqual(get_result("invalid"), {})
         self.assertEqual(get_result({"result": "invalid"}), {})
+    def test_post_xss_finding_is_created(self):
+        modules = {
+            "target": "example.com",
+            "web_vulnerability_scanner": {
+                "result": {
+                    "checks": {
+                        "post_xss_reflection": [
+                            {
+                                "parameter": "comment",
+                                "status": "POTENTIAL",
+                                "reflection_contexts": ["html_text"],
+                                "evidence": "Marker reflected",
+                            }
+                        ]
+                    }
+                }
+            }
+        }
 
+        findings = analyze_findings(modules)
+
+        post_findings = [
+            item for item in findings
+            if "POST reflected XSS indicator" in item["title"]
+        ]
+
+        self.assertEqual(len(post_findings), 1)
+        self.assertEqual(post_findings[0]["confidence"], "LOW")
+        self.assertEqual(post_findings[0]["evidence_items"][0]["validation_status"], "POTENTIAL")
+
+    def test_post_sql_finding_is_created(self):
+        modules = {
+            "target": "example.com",
+            "web_vulnerability_scanner": {
+                "result": {
+                    "checks": {
+                        "post_sql_error_signatures": [
+                            {
+                                "parameter": "username",
+                                "status": "POTENTIAL",
+                                "matched_signatures": ["sqlite error"],
+                            }
+                        ]
+                    }
+                }
+            }
+        }
+
+        findings = analyze_findings(modules)
+
+        post_findings = [
+            item for item in findings
+            if "POST SQL error disclosure" in item["title"]
+        ]
+
+        self.assertEqual(len(post_findings), 1)
+        self.assertEqual(post_findings[0]["confidence"], "LOW")
+        self.assertEqual(post_findings[0]["evidence_items"][0]["validation_status"], "POTENTIAL")
 
 if __name__ == "__main__":
     unittest.main()

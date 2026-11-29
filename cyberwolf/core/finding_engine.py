@@ -388,6 +388,98 @@ def analyze_findings(modules):
                     reliability="MEDIUM",
                 )
 
+    # POST form and JSON vulnerability indicators
+    post_check_groups = (
+        ("post_xss_reflection", "POST reflected XSS indicator"),
+        ("post_sql_error_signatures", "POST SQL error disclosure"),
+    )
+
+    if isinstance(checks, dict):
+        for check_name, finding_label in post_check_groups:
+            results = checks.get(check_name, [])
+
+            if not isinstance(results, list):
+                continue
+
+            for item in results:
+                if not isinstance(item, dict):
+                    continue
+
+                if item.get("status") != "POTENTIAL":
+                    continue
+
+                parameter = _normalize_text(
+                    item.get("parameter"),
+                    "unknown",
+                )
+
+                if check_name == "post_xss_reflection":
+                    contexts = item.get("reflection_contexts", [])
+
+                    if not isinstance(contexts, list):
+                        contexts = []
+
+                    contexts = [
+                        value.strip()
+                        for value in contexts
+                        if isinstance(value, str) and value.strip()
+                    ]
+
+                    context_text = (
+                        ", ".join(contexts)
+                        if contexts
+                        else "unknown"
+                    )
+
+                    evidence_text = (
+                        f"HTTP method: POST. Parameter: {parameter}. "
+                        f"HTML context: {context_text}. "
+                        f"{_normalize_text(item.get('evidence'))}"
+                    )
+
+                    recommendation = (
+                        "Inspect the POST response and verify context-aware "
+                        "output encoding. A reflected marker alone does not "
+                        "confirm executable XSS."
+                    )
+
+                else:
+                    signatures = item.get("matched_signatures", [])
+
+                    if not isinstance(signatures, list):
+                        signatures = []
+
+                    signature_text = ", ".join(
+                        value for value in signatures
+                        if isinstance(value, str)
+                    )
+
+                    evidence_text = (
+                        f"HTTP method: POST. Parameter: {parameter}. "
+                        f"Matched signatures: {signature_text}"
+                    )
+
+                    recommendation = (
+                        "Review server-side query handling and use "
+                        "parameterized queries. Confirm the database "
+                        "behavior manually before classifying this "
+                        "as SQL injection."
+                    )
+
+                add_finding(
+                    findings,
+                    f"Potential {finding_label}: {parameter}",
+                    "LOW",
+                    "Web Application Security",
+                    evidence_text,
+                    recommendation,
+                    confidence="LOW",
+                    target=target,
+                    source="web_vulnerability_scanner",
+                    validation_status="POTENTIAL",
+                    reliability="MEDIUM",
+                )
+
     tls = get_result(
         modules.get("ssl_tls_intelligence", {})
     )
