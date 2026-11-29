@@ -285,6 +285,109 @@ def analyze_findings(modules):
                     source="web_scanner",
                 )
 
+    # Web Vulnerability Scanner
+    vulnerability = get_result(
+        modules.get("web_vulnerability_scanner", {})
+    )
+
+    checks = vulnerability.get("checks", {})
+
+    if isinstance(checks, dict):
+        xss_results = checks.get("xss_reflection", [])
+
+        if isinstance(xss_results, list):
+            for item in xss_results:
+                if not isinstance(item, dict):
+                    continue
+
+                if item.get("status") != "POTENTIAL":
+                    continue
+
+                parameter = _normalize_text(
+                    item.get("parameter"),
+                    "unknown"
+                )
+
+                contexts = item.get("reflection_contexts", [])
+                if not isinstance(contexts, list):
+                    contexts = []
+
+                contexts = [
+                    value.strip()
+                    for value in contexts
+                    if isinstance(value, str) and value.strip()
+                ]
+
+                context_text = (
+                    ", ".join(contexts)
+                    if contexts
+                    else "unknown"
+                )
+
+                add_finding(
+                    findings,
+                    f"Potential reflected XSS indicator: {parameter}",
+                    "LOW",
+                    "Web Application Security",
+                    (
+                        f"Parameter: {parameter}. "
+                        f"HTML context: {context_text}. "
+                        f"{_normalize_text(item.get('evidence'))}"
+                    ),
+                    (
+                        "Manually inspect the response context and "
+                        "verify whether user-controlled input is "
+                        "properly encoded before treating this as XSS."
+                    ),
+                    confidence="LOW",
+                    target=target,
+                    source="web_vulnerability_scanner",
+                    validation_status="POTENTIAL",
+                    reliability="MEDIUM",
+                )
+
+        sql_results = checks.get("sql_error_signatures", [])
+
+        if isinstance(sql_results, list):
+            for item in sql_results:
+                if not isinstance(item, dict):
+                    continue
+
+                if item.get("status") != "POTENTIAL":
+                    continue
+
+                parameter = _normalize_text(
+                    item.get("parameter"),
+                    "unknown"
+                )
+
+                signatures = item.get("matched_signatures", [])
+                signature_text = ", ".join(
+                    str(value) for value in signatures
+                    if isinstance(value, str)
+                )
+
+                add_finding(
+                    findings,
+                    f"Potential SQL error disclosure: {parameter}",
+                    "LOW",
+                    "Web Application Security",
+                    (
+                        f"Parameter: {parameter}. "
+                        f"Matched signatures: {signature_text}"
+                    ),
+                    (
+                        "Review server-side query handling and use "
+                        "parameterized queries. Confirm the behavior "
+                        "manually before classifying it as SQL injection."
+                    ),
+                    confidence="LOW",
+                    target=target,
+                    source="web_vulnerability_scanner",
+                    validation_status="POTENTIAL",
+                    reliability="MEDIUM",
+                )
+
     tls = get_result(
         modules.get("ssl_tls_intelligence", {})
     )

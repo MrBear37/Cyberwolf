@@ -15,6 +15,9 @@ RISK_THRESHOLDS = {
 
 
 def get_risk_level(score):
+    if isinstance(score, bool) or not isinstance(score, (int, float)):
+        raise TypeError("Risk score must be numeric.")
+
     if score >= RISK_THRESHOLDS["CRITICAL"]:
         return "CRITICAL"
     if score >= RISK_THRESHOLDS["HIGH"]:
@@ -35,18 +38,40 @@ def calculate_risk_score(
     if isinstance(score, bool) or not isinstance(score, (int, float)):
         raise TypeError("Risk score must be numeric.")
 
+    if not isinstance(finding_count, int) or isinstance(finding_count, bool):
+        raise TypeError("Finding count must be an integer.")
+
+    if finding_count < 0:
+        raise ValueError("Finding count cannot be negative.")
+
     score = max(0, min(100, int(score)))
 
     if severity_counts is None:
         severity_counts = {
             severity: 0 for severity in SEVERITY_WEIGHTS
         }
+    elif not isinstance(severity_counts, dict):
+        raise TypeError("Severity counts must be a dictionary.")
+
+    normalized_counts = {
+        severity: 0 for severity in SEVERITY_WEIGHTS
+    }
+
+    for severity, count in severity_counts.items():
+        if severity not in SEVERITY_WEIGHTS:
+            continue
+        if not isinstance(count, int) or isinstance(count, bool):
+            raise TypeError("Severity counts must be integers.")
+        if count < 0:
+            raise ValueError("Severity counts cannot be negative.")
+
+        normalized_counts[severity] = count
 
     return {
         "score": score,
         "level": get_risk_level(score),
         "finding_count": finding_count,
-        "severity_counts": severity_counts,
+        "severity_counts": normalized_counts,
         "method": method,
     }
 

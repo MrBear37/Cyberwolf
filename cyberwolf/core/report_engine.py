@@ -1,9 +1,8 @@
 import json
-
 from pathlib import Path
 from datetime import datetime, timezone
 
-from cyberwolf.core.risk_engine import calculate_risk_score
+from cyberwolf.core.risk_engine import calculate_findings_risk
 
 
 REPORT_DIR = Path("reports")
@@ -11,31 +10,41 @@ REPORT_DIR = Path("reports")
 
 def calculate_risk(result):
     """
-    Legacy web risk calculation.
-
-    Uses the shared risk-level engine.
-    This is a heuristic, not a validated security rating.
+    Converts legacy web scan results into structured findings
+    and calculates risk using the shared risk engine.
     """
     if not isinstance(result, dict):
         raise TypeError("Scan result must be a dictionary.")
 
-    score = 0
+    findings = []
 
     if result.get("https") is False:
-        score += 30
+        findings.append({
+            "title": "HTTPS is disabled",
+            "severity": "HIGH",
+            "category": "Transport Security",
+            "evidence": "The target does not use HTTPS.",
+        })
 
     missing_headers = result.get("missing_headers", [])
 
     if isinstance(missing_headers, (list, tuple, set)):
-        score += len(missing_headers) * 10
+        for header in missing_headers:
+            findings.append({
+                "title": f"Missing security header: {header}",
+                "severity": "MEDIUM",
+                "category": "HTTP Security Headers",
+                "evidence": f"The response is missing the {header} header.",
+            })
 
-    return calculate_risk_score(
-        score=score,
-        method=(
-            "Shared heuristic risk engine; "
-            "HTTPS and missing HTTP security headers."
-        ),
-    )
+    return calculate_findings_risk(findings)
+
+
+def calculate_report_findings_risk(findings):
+    """
+    Calculates report risk using the shared findings risk engine.
+    """
+    return calculate_findings_risk(findings)
 
 
 def save_report(result):
@@ -47,12 +56,14 @@ def save_report(result):
 
     filename = REPORT_DIR / f"report_{timestamp}.json"
 
+    risk = calculate_risk(result)
+
     report = {
         "tool": "Cyberwolf",
-        "version": "0.2.0",
+        "version": "1.3.0",
         "created_at": datetime.now(timezone.utc).isoformat(),
         "scan": result,
-        "risk": calculate_risk(result),
+        "risk": risk,
     }
 
     with filename.open("w", encoding="utf-8") as file:
@@ -63,4 +74,4 @@ def save_report(result):
             ensure_ascii=False,
         )
 
-    return filename, report["risk"]
+    return filename, risk

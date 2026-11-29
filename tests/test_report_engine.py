@@ -1,6 +1,9 @@
-
 import unittest
-from cyberwolf.core.report_engine import calculate_risk
+
+from cyberwolf.core.report_engine import (
+    calculate_risk,
+    calculate_report_findings_risk,
+)
 
 
 class TestReportEngine(unittest.TestCase):
@@ -8,60 +11,61 @@ class TestReportEngine(unittest.TestCase):
     def test_no_security_issues(self):
         result = {
             "https": True,
-            "missing_headers": []
+            "missing_headers": [],
         }
 
         risk = calculate_risk(result)
 
         self.assertEqual(risk["score"], 0)
         self.assertEqual(risk["level"], "INFO")
+        self.assertEqual(risk["finding_count"], 0)
 
     def test_https_disabled(self):
         result = {
             "https": False,
-            "missing_headers": []
+            "missing_headers": [],
         }
 
         risk = calculate_risk(result)
 
-        self.assertEqual(risk["score"], 30)
+        self.assertEqual(risk["score"], 25)
         self.assertEqual(risk["level"], "MEDIUM")
+        self.assertEqual(risk["severity_counts"]["HIGH"], 1)
 
     def test_missing_headers(self):
         result = {
             "https": True,
             "missing_headers": [
                 "content-security-policy",
-                "x-content-type-options"
-            ]
+                "x-content-type-options",
+            ],
         }
 
         risk = calculate_risk(result)
 
-        self.assertEqual(risk["score"], 20)
-        self.assertEqual(risk["level"], "LOW")
+        self.assertEqual(risk["score"], 30)
+        self.assertEqual(risk["level"], "MEDIUM")
+        self.assertEqual(risk["severity_counts"]["MEDIUM"], 2)
 
-    def test_critical_risk(self):
+    def test_combined_findings(self):
         result = {
             "https": False,
             "missing_headers": [
-                "header1",
-                "header2",
-                "header3",
-                "header4",
-                "header5"
-            ]
+                "content-security-policy",
+                "x-content-type-options",
+            ],
         }
 
         risk = calculate_risk(result)
 
-        self.assertEqual(risk["score"], 80)
-        self.assertEqual(risk["level"], "CRITICAL")
+        self.assertEqual(risk["score"], 55)
+        self.assertEqual(risk["level"], "HIGH")
+        self.assertEqual(risk["finding_count"], 3)
 
     def test_score_is_capped_at_100(self):
         result = {
             "https": False,
-            "missing_headers": ["header"] * 20
+            "missing_headers": ["header"] * 20,
         }
 
         risk = calculate_risk(result)
@@ -76,13 +80,26 @@ class TestReportEngine(unittest.TestCase):
     def test_invalid_missing_headers_type(self):
         result = {
             "https": True,
-            "missing_headers": "invalid"
+            "missing_headers": "invalid",
         }
 
         risk = calculate_risk(result)
 
         self.assertEqual(risk["score"], 0)
         self.assertEqual(risk["level"], "INFO")
+
+    def test_shared_findings_risk(self):
+        findings = [
+            {"severity": "HIGH"},
+            {"severity": "MEDIUM"},
+            {"severity": "LOW"},
+        ]
+
+        risk = calculate_report_findings_risk(findings)
+
+        self.assertEqual(risk["score"], 45)
+        self.assertEqual(risk["level"], "MEDIUM")
+        self.assertEqual(risk["finding_count"], 3)
 
 
 if __name__ == "__main__":

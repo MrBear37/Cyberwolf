@@ -563,6 +563,10 @@ footer {{
         This score is a heuristic indicator, not a validated
         security rating or penetration test result.
     </p>
+    <p class="muted">
+        <strong>Calculation method:</strong>
+        {safe(risk.get("method", "Not specified"))}
+    </p>
 </section>
 
 <section class="panel">

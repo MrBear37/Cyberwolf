@@ -1,16 +1,16 @@
-
 import json
 import ipaddress
 from pathlib import Path
 from datetime import datetime, timezone
 
 from cyberwolf.modules.web_scanner import scan_website
+from cyberwolf.modules.web_vulnerability_scanner import scan_web_vulnerabilities
+from cyberwolf.modules.network_scanner import scan_ports
 from cyberwolf.modules.dns_intelligence import scan_domain
 from cyberwolf.modules.ip_intelligence import scan_ip
 from cyberwolf.modules.ssl_tls_intelligence import scan_tls
 from cyberwolf.modules.email_security_intelligence import scan_email_security
 
-from cyberwolf.core.report_engine import save_report
 from cyberwolf.core.finding_engine import build_analysis
 from cyberwolf.core.target_validator import (
     validate_target,
@@ -119,38 +119,40 @@ def run_unified_analysis(target):
     print("[+] Target validation: PASSED")
     print("[+] Starting analysis modules...")
 
-    modules = {}
+    modules = {"target": domain}
 
     # 1. Web Scanner
-    web_result = run_module(
+    modules["web_scanner"] = run_module(
         "Web Scanner",
         scan_website,
         f"https://{domain}",
         validated_target=validated
     )
 
-    if web_result["status"] == "COMPLETED":
-        raw_result = web_result.get("result")
+    # 2. Web Vulnerability Scanner
+    modules["web_vulnerability_scanner"] = run_module(
+        "Web Vulnerability Scanner",
+        scan_web_vulnerabilities,
+        f"https://{domain}",
+        validated_target=validated
+    )
 
-        if isinstance(raw_result, dict) and "url" in raw_result:
-            try:
-                filename, risk = save_report(raw_result)
-                web_result["report"] = str(filename)
-                web_result["risk"] = risk
+    # 3. Network Scanner
+    modules["network_scanner"] = run_module(
+        "Network Scanner",
+        scan_ports,
+        domain,
+        validated_target=validated
+    )
 
-            except Exception as error:
-                web_result["report_error"] = str(error)
-
-    modules["web_scanner"] = web_result
-
-    # 2. DNS Intelligence
+    # 4. DNS Intelligence
     modules["dns_intelligence"] = run_module(
         "DNS Intelligence",
         scan_domain,
         domain
     )
 
-    # 3. IP Intelligence
+    # 5. IP Intelligence
     target_ip = get_validated_ipv4(addresses)
 
     if target_ip:
@@ -161,38 +163,40 @@ def run_unified_analysis(target):
             scan_ip,
             target_ip
         )
+
     else:
         modules["ip_intelligence"] = {
             "status": "SKIPPED",
             "reason": "No validated public IPv4 address available."
         }
 
-    # 4. SSL/TLS Intelligence
+    # 6. SSL/TLS Intelligence
     modules["ssl_tls_intelligence"] = run_module(
         "SSL/TLS Intelligence",
         scan_tls,
         domain
     )
 
-    # 5. Email Security Intelligence
+    # 7. Email Security Intelligence
     modules["email_security_intelligence"] = run_module(
         "Email Security Intelligence",
         scan_email_security,
         domain
     )
 
-    # 6. Finding and Risk Engine
+    # 8. Unified Finding and Risk Engine
     analysis = build_analysis(modules)
 
     completed = sum(
         1
         for item in modules.values()
-        if item.get("status") == "COMPLETED"
+        if isinstance(item, dict)
+        and item.get("status") == "COMPLETED"
     )
 
     report = {
         "tool": "Cyberwolf",
-        "version": "1.1.0",
+        "version": "1.3.0",
         "report_type": "Unified Security Analysis",
         "created_at": datetime.now(timezone.utc).isoformat(),
         "target": {
@@ -201,9 +205,9 @@ def run_unified_analysis(target):
             "resolved_ipv4": target_ip
         },
         "execution_summary": {
-            "total_modules": len(modules),
+            "total_modules": len(modules) - 1,
             "completed_modules": completed,
-            "other_statuses": len(modules) - completed
+            "other_statuses": len(modules) - 1 - completed
         },
         "modules": modules,
         "analysis": analysis
@@ -218,7 +222,12 @@ def run_unified_analysis(target):
     filename = REPORT_DIR / f"unified_{timestamp}.json"
 
     with filename.open("w", encoding="utf-8") as file:
-        json.dump(report, file, indent=4, ensure_ascii=False)
+        json.dump(
+            report,
+            file,
+            indent=4,
+            ensure_ascii=False
+        )
 
     risk = analysis["risk_assessment"]
 
@@ -227,7 +236,7 @@ def run_unified_analysis(target):
     print("=" * 50)
 
     print("Target:", domain)
-    print("Completed modules:", completed, "/", len(modules))
+    print("Completed modules:", completed, "/", len(modules) - 1)
     print("Findings:", risk["finding_count"])
     print("Risk Score:", risk["score"], "/ 100")
     print("Risk Level:", risk["level"])
@@ -237,6 +246,21 @@ def run_unified_analysis(target):
     for severity, count in risk["severity_counts"].items():
         print(f"{severity}: {count}")
 
+    # Network scan summary
+    network_result = modules["network_scanner"].get("result")
+
+    if isinstance(network_result, dict):
+        print("\n--- NETWORK SCAN SUMMARY ---")
+        print("Ports attempted:", network_result["ports_attempted"])
+        print("Open ports:", network_result["open_port_count"])
+
+        for item in network_result["open_ports"]:
+            print(
+                f"TCP/{item['port']} - "
+                f"{item['service']} - "
+                f"{item['state']}"
+            )
+
     print("\n--- SECURITY FINDINGS ---")
 
     if analysis["findings"]:
@@ -245,15 +269,13 @@ def run_unified_analysis(target):
                 f"\n[{finding['severity']}] "
                 f"{finding['id']} - {finding['title']}"
             )
+
             print("Evidence:", finding["evidence"])
             print("Recommendation:", finding["recommendation"])
+
     else:
         print("[+] No findings generated by current detection rules.")
 
     print(f"\n[+] Unified report saved: {filename}")
 
     return report
-
-
-
-
