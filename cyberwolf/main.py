@@ -5,6 +5,7 @@ from rich.panel import Panel
 
 from cyberwolf.modules.web_scanner import scan_website
 from cyberwolf.modules.network_scanner import scan_ports
+from cyberwolf.modules.service_detector import identify_open_port_services
 from cyberwolf.modules.web_vulnerability_scanner import scan_web_vulnerabilities
 from cyberwolf.modules.dns_intelligence import scan_domain
 from cyberwolf.modules.ip_intelligence import scan_ip
@@ -66,7 +67,19 @@ def network_scanner_menu():
     console.print("\n[cyan]Scanning...[/cyan]")
 
     try:
-        result = scan_ports(target)
+        validated = validate_target(target)
+
+        result = scan_ports(
+            target,
+            validated_target=validated,
+        )
+
+        service_summary = identify_open_port_services(
+            result.get("open_ports", []),
+            domain=validated["domain"],
+            validated_target=validated,
+        )
+        result["service_detection"] = service_summary
     except Exception as error:
         console.print(f"\n[red]Scan failed: {error}[/red]")
         return
@@ -83,6 +96,23 @@ def network_scanner_menu():
                 f"[green][OPEN] TCP/{item['port']} "
                 f"- {item['service']} "
                 f"- {item['address']}[/green]"
+            )
+            console.print(
+                f"    [cyan]Detected service:[/cyan] "
+                f"{item.get('detected_service', 'UNKNOWN')}"
+            )
+            console.print(
+                f"    [cyan]Product:[/cyan] "
+                f"{item.get('detected_product', 'UNKNOWN')}"
+            )
+            console.print(
+                f"    [cyan]Version:[/cyan] "
+                f"{item.get('detected_version', 'UNKNOWN')} "
+                f"[dim](banner-based)[/dim]"
+            )
+            console.print(
+                f"    [dim]Banner status: "
+                f"{item.get('banner_status', 'NOT_CHECKED')}[/dim]"
             )
     else:
         console.print("[yellow]No open ports detected.[/yellow]")

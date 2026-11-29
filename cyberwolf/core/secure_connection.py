@@ -189,16 +189,16 @@ def secure_request(
 
     method = method.upper() if isinstance(method, str) else ""
 
-    if method not in ("GET", "POST"):
+    if method not in ("GET", "HEAD", "POST"):
         raise SecureConnectionError(
-            "Only GET and POST methods are supported."
+            "Only GET, HEAD and POST methods are supported."
         )
 
-    if method == "GET" and (
+    if method in ("GET", "HEAD") and (
         data is not None or json_data is not None
     ):
         raise SecureConnectionError(
-            "GET requests cannot contain a request body."
+            f"{method} requests cannot contain a request body."
         )
 
     parsed = urlsplit(url)
@@ -325,7 +325,11 @@ def secure_request(
         )
 
         response = connection.getresponse()
-        response_body = response.read(max_body_size + 1)
+
+        if method == "HEAD":
+            response_body = b""
+        else:
+            response_body = response.read(max_body_size + 1)
 
         truncated = len(response_body) > max_body_size
 

@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from cyberwolf.modules.web_scanner import scan_website
 from cyberwolf.modules.web_vulnerability_scanner import scan_web_vulnerabilities
 from cyberwolf.modules.network_scanner import scan_ports
+from cyberwolf.modules.service_detector import identify_open_port_services
 from cyberwolf.modules.dns_intelligence import scan_domain
 from cyberwolf.modules.ip_intelligence import scan_ip
 from cyberwolf.modules.ssl_tls_intelligence import scan_tls
@@ -144,6 +145,16 @@ def run_unified_analysis(target):
         domain,
         validated_target=validated
     )
+
+    # Enrich open TCP ports with passive service banner detection.
+    network_result = modules["network_scanner"].get("result")
+    if isinstance(network_result, dict):
+        service_summary = identify_open_port_services(
+            network_result.get("open_ports", []),
+            domain=validated["domain"],
+            validated_target=validated,
+        )
+        network_result["service_detection"] = service_summary
 
     # 4. DNS Intelligence
     modules["dns_intelligence"] = run_module(

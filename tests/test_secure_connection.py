@@ -157,6 +157,38 @@ class TestSecureConnection(unittest.TestCase):
             "application/x-www-form-urlencoded",
         )
 
+    @patch("cyberwolf.core.secure_connection._PinnedHTTPSConnection")
+    def test_head_request_does_not_read_response_body(self, mock_connection):
+        connection = mock_connection.return_value
+        response = connection.getresponse.return_value
+        response.status = 200
+        response.reason = "OK"
+        response.getheaders.return_value = [
+            ("Server", "ExampleServer")
+        ]
+
+        result = secure_request(
+            "https://example.com",
+            self.VALID_TARGET,
+            method="HEAD",
+            max_body_size=0,
+        )
+
+        request_args = connection.request.call_args
+        self.assertEqual(request_args.args[0], "HEAD")
+        response.read.assert_not_called()
+        self.assertEqual(result["body"], b"")
+        self.assertEqual(result["method"], "HEAD")
+
+    def test_reject_head_with_body(self):
+        with self.assertRaises(SecureConnectionError):
+            secure_request(
+                "https://example.com",
+                self.VALID_TARGET,
+                method="HEAD",
+                data={"test": "value"},
+            )
+
     def test_reject_get_with_body(self):
         with self.assertRaises(SecureConnectionError):
             secure_request(
