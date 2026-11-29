@@ -14,14 +14,65 @@ RELIABILITY_ORDER = {
     "HIGH": 2,
 }
 
+ALLOWED_HTTP_METHODS = {
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE",
+    "HEAD",
+    "OPTIONS",
+}
+
 
 def _normalize_level(value, allowed, default):
     if not isinstance(value, str):
         return default
 
     value = value.strip().upper()
-
     return value if value in allowed else default
+
+
+def _normalize_optional_text(value, field_name):
+    if value is None:
+        return None
+
+    if not isinstance(value, str):
+        raise TypeError(f"{field_name} must be a string or None")
+
+    value = value.strip()
+    return value if value else None
+
+
+def _normalize_http_status(value):
+    if value is None:
+        return None
+
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError("http_status must be an integer or None")
+
+    if not 100 <= value <= 599:
+        raise ValueError("http_status must be between 100 and 599")
+
+    return value
+
+
+def _normalize_http_method(value):
+    if value is None:
+        return None
+
+    if not isinstance(value, str):
+        raise TypeError("http_method must be a string or None")
+
+    method = value.strip().upper()
+
+    if not method:
+        return None
+
+    if method not in ALLOWED_HTTP_METHODS:
+        raise ValueError("Unsupported HTTP method")
+
+    return method
 
 
 def create_evidence(
@@ -30,6 +81,10 @@ def create_evidence(
     validation_status="UNVERIFIED",
     reliability="MEDIUM",
     observed_at=None,
+    http_method=None,
+    http_status=None,
+    url=None,
+    technical_context=None,
 ):
     if not isinstance(details, str) or not details.strip():
         raise ValueError("Evidence details must be a non-empty string")
@@ -43,13 +98,28 @@ def create_evidence(
     if not isinstance(observed_at, str):
         raise TypeError("observed_at must be a string")
 
+    source = source.strip()
+    details = details.strip()
+
+    http_method = _normalize_http_method(http_method)
+    http_status = _normalize_http_status(http_status)
+    url = _normalize_optional_text(url, "url")
+    technical_context = _normalize_optional_text(
+        technical_context,
+        "technical_context",
+    )
+
+    evidence_identity = (
+        f"{source.casefold()}|{details.casefold()}"
+    )
+
     return {
         "id": hashlib.sha256(
-            f"{source.casefold()}|{details.casefold()}".encode("utf-8")
+            evidence_identity.encode("utf-8")
         ).hexdigest()[:16].upper(),
-        "source": source.strip(),
+        "source": source,
         "observed_at": observed_at,
-        "details": details.strip(),
+        "details": details,
         "validation_status": _normalize_level(
             validation_status,
             VALIDATION_ORDER,
@@ -60,6 +130,10 @@ def create_evidence(
             RELIABILITY_ORDER,
             "MEDIUM",
         ),
+        "http_method": http_method,
+        "http_status": http_status,
+        "url": url,
+        "technical_context": technical_context,
     }
 
 
@@ -106,8 +180,20 @@ def merge_evidence(evidence_items, new_evidence):
         if VALIDATION_ORDER[new_status] > VALIDATION_ORDER[old_status]:
             existing["validation_status"] = new_status
 
-        if RELIABILITY_ORDER[new_reliability] > RELIABILITY_ORDER[old_reliability]:
+        if (
+            RELIABILITY_ORDER[new_reliability]
+            > RELIABILITY_ORDER[old_reliability]
+        ):
             existing["reliability"] = new_reliability
+
+        for field in (
+            "http_method",
+            "http_status",
+            "url",
+            "technical_context",
+        ):
+            if existing.get(field) is None and evidence.get(field) is not None:
+                existing[field] = evidence[field]
 
         existing["observed_at"] = evidence.get(
             "observed_at",
@@ -117,7 +203,6 @@ def merge_evidence(evidence_items, new_evidence):
         return existing
 
     evidence_items.append(evidence)
-
     return evidence
 
 

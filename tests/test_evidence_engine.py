@@ -131,6 +131,101 @@ class TestEvidenceEngine(unittest.TestCase):
                 reliability="INVALID",
             )
 
+    # Technical evidence tests
+
+    def test_http_metadata_is_normalized(self):
+        evidence = create_evidence(
+            "POST parameter reflected",
+            http_method=" post ",
+            http_status=200,
+            url=" https://example.com/contact ",
+            technical_context=" Form submission ",
+        )
+
+        self.assertEqual(evidence["http_method"], "POST")
+        self.assertEqual(evidence["http_status"], 200)
+        self.assertEqual(evidence["url"], "https://example.com/contact")
+        self.assertEqual(evidence["technical_context"], "Form submission")
+
+    def test_unsupported_http_method_rejected(self):
+        with self.assertRaises(ValueError):
+            create_evidence("Test", http_method="TRACE")
+
+    def test_invalid_http_status_rejected(self):
+        with self.assertRaises(ValueError):
+            create_evidence("Test", http_status=99)
+
+    def test_boolean_http_status_rejected(self):
+        with self.assertRaises(TypeError):
+            create_evidence("Test", http_status=True)
+
+    def test_non_string_url_rejected(self):
+        with self.assertRaises(TypeError):
+            create_evidence("Test", url=123)
+
+    def test_evidence_identity_ignores_http_metadata(self):
+        first = create_evidence(
+            "Same observation",
+            source="web_scanner",
+            http_method="GET",
+            http_status=200,
+        )
+        second = create_evidence(
+            "Same observation",
+            source="web_scanner",
+            http_method="POST",
+            http_status=403,
+        )
+
+        self.assertEqual(first["id"], second["id"])
+
+    def test_merge_fills_missing_http_metadata(self):
+        items = []
+
+        first = create_evidence(
+            "POST parameter reflected",
+            source="web_scanner",
+        )
+        second = create_evidence(
+            "POST parameter reflected",
+            source="web_scanner",
+            http_method="POST",
+            http_status=200,
+            url="https://example.com/contact",
+            technical_context="Form submission",
+        )
+
+        merge_evidence(items, first)
+        merge_evidence(items, second)
+
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["http_method"], "POST")
+        self.assertEqual(items[0]["http_status"], 200)
+        self.assertEqual(items[0]["url"], "https://example.com/contact")
+        self.assertEqual(items[0]["technical_context"], "Form submission")
+
+    def test_merge_does_not_overwrite_existing_http_metadata(self):
+        items = []
+
+        first = create_evidence(
+            "Same observation",
+            source="web_scanner",
+            http_method="GET",
+            http_status=200,
+        )
+        second = create_evidence(
+            "Same observation",
+            source="web_scanner",
+            http_method="POST",
+            http_status=403,
+        )
+
+        merge_evidence(items, first)
+        merge_evidence(items, second)
+
+        self.assertEqual(items[0]["http_method"], "GET")
+        self.assertEqual(items[0]["http_status"], 200)
+
 
 if __name__ == "__main__":
     unittest.main()
