@@ -256,6 +256,64 @@ def analyze_findings(modules):
         "unknown",
     )
 
+    # Network Scanner: confirmed open TCP ports
+    network = get_result(modules.get("network_scanner", {}))
+    open_ports = network.get("open_ports", [])
+
+    if isinstance(open_ports, list):
+        for item in open_ports:
+            if not isinstance(item, dict):
+                continue
+
+            port = item.get("port")
+            if (
+                isinstance(port, bool)
+                or not isinstance(port, int)
+                or not 1 <= port <= 65535
+            ):
+                continue
+
+            if (
+                item.get("state") != "OPEN"
+                or item.get("protocol") != "TCP"
+            ):
+                continue
+
+            address = _normalize_text(
+                item.get("address"),
+                "unknown",
+            )
+            service = _normalize_text(
+                item.get("service"),
+                "unknown",
+            )
+
+            add_finding(
+                findings,
+                f"Open TCP port detected: {port}",
+                "INFO",
+                "Network Exposure",
+                (
+                    f"TCP port {port} is accepting connections "
+                    f"on {address}. Service identification: {service}."
+                ),
+                (
+                    "Review whether this service is intended to be "
+                    "reachable from the public internet; restrict "
+                    "access where it is not required."
+                ),
+                confidence="HIGH",
+                target=target,
+                source="network_scanner",
+                validation_status="CONFIRMED",
+                reliability="HIGH",
+                technical_context=(
+                    f"address={address}; port={port}; "
+                    f"protocol=TCP; service={service}; "
+                    f"scan_type={network.get('scan_type', 'TCP_CONNECT')}"
+                ),
+            )
+
     web = get_result(modules.get("web_scanner", {}))
 
     if web:
