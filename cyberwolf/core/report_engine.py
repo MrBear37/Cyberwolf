@@ -3,6 +3,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 from cyberwolf.core.risk_engine import calculate_findings_risk
+from cyberwolf.core.evidence_confidence import assess_findings_confidence
 
 
 REPORT_DIR = Path("reports")
@@ -47,6 +48,13 @@ def calculate_report_findings_risk(findings):
     return calculate_findings_risk(findings)
 
 
+def calculate_report_findings_confidence(findings):
+    """
+    Calculates evidence confidence for structured findings.
+    """
+    return assess_findings_confidence(findings)
+
+
 def save_report(result):
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -58,12 +66,21 @@ def save_report(result):
 
     risk = calculate_risk(result)
 
+    findings = result.get("findings", [])
+    if not isinstance(findings, list):
+        findings = []
+
+    evidence_confidence = calculate_report_findings_confidence(
+        findings
+    )
+
     report = {
         "tool": "Cyberwolf",
         "version": "1.3.0",
         "created_at": datetime.now(timezone.utc).isoformat(),
         "scan": result,
         "risk": risk,
+        "evidence_confidence": evidence_confidence,
     }
 
     with filename.open("w", encoding="utf-8") as file:

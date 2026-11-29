@@ -5,6 +5,9 @@ from cyberwolf.core.risk_engine import (
     SEVERITY_WEIGHTS,
     calculate_findings_risk,
 )
+from cyberwolf.core.evidence_confidence import (
+    assess_evidence_confidence,
+)
 from cyberwolf.core.evidence_engine import (
     create_evidence,
     merge_evidence,
@@ -645,6 +648,30 @@ def analyze_findings(modules):
 def build_analysis(modules):
     findings = analyze_findings(modules)
     risk = calculate_findings_risk(findings)
+
+    for finding in findings:
+        evidence_items = finding.get("evidence_items", [])
+
+        assessments = [
+            assess_evidence_confidence(item)
+            for item in evidence_items
+            if isinstance(item, dict)
+        ]
+
+        if not assessments:
+            finding["evidence_confidence"] = "LOW"
+            finding["evidence_confidence_score"] = 1
+            finding["evidence_assessments"] = []
+            continue
+
+        best_assessment = max(
+            assessments,
+            key=lambda item: item["confidence_score"],
+        )
+
+        finding["evidence_confidence"] = best_assessment["confidence"]
+        finding["evidence_confidence_score"] = best_assessment["confidence_score"]
+        finding["evidence_assessments"] = assessments
 
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
