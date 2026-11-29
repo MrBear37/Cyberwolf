@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import hashlib
 
 from cyberwolf.core.risk_engine import (
     SEVERITY_WEIGHTS,
@@ -6,22 +7,177 @@ from cyberwolf.core.risk_engine import (
 )
 
 
-def add_finding(findings, title, severity, category,
-                evidence, recommendation, confidence="MEDIUM"):
-    severity = severity.upper() if isinstance(severity, str) else "INFO"
+SEVERITY_ORDER = {
+    "INFO": 0,
+    "LOW": 1,
+    "MEDIUM": 2,
+    "HIGH": 3,
+    "CRITICAL": 4,
+}
 
-    if severity not in SEVERITY_WEIGHTS:
-        severity = "INFO"
+CONFIDENCE_ORDER = {
+    "LOW": 0,
+    "MEDIUM": 1,
+    "HIGH": 2,
+}
 
-    findings.append({
-        "id": f"CW-{len(findings) + 1:03d}",
+
+def _normalize_text(value, default="Unknown"):
+    if not isinstance(value, str):
+        return default
+
+    value = value.strip()
+    return value if value else default
+
+
+def _normalize_evidence(evidence):
+    if isinstance(evidence, str):
+        values = [evidence]
+    elif isinstance(evidence, (list, tuple, set)):
+        values = list(evidence)
+    else:
+        values = []
+
+    normalized = []
+
+    for item in values:
+        if not isinstance(item, str):
+            continue
+
+        item = item.strip()
+
+        if item and item not in normalized:
+            normalized.append(item)
+
+    return normalized
+
+
+def _finding_id(title, category, target):
+    identity = "|".join(
+        (
+            target.casefold(),
+            category.casefold(),
+            title.casefold(),
+        )
+    )
+
+    digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+    return f"CW-{digest[:12].upper()}"
+
+
+def _normalize_severity(severity):
+    if not isinstance(severity, str):
+        return "INFO"
+
+    severity = severity.strip().upper()
+
+    return severity if severity in SEVERITY_WEIGHTS else "INFO"
+
+
+def _normalize_confidence(confidence):
+    if not isinstance(confidence, str):
+        return "MEDIUM"
+
+    confidence = confidence.strip().upper()
+
+    return (
+        confidence
+        if confidence in CONFIDENCE_ORDER
+        else "MEDIUM"
+    )
+
+
+def add_finding(
+    findings,
+    title,
+    severity,
+    category,
+    evidence,
+    recommendation,
+    confidence="MEDIUM",
+    target="unknown",
+):
+    if not isinstance(findings, list):
+        raise TypeError("findings must be a list")
+
+    title = _normalize_text(title)
+    category = _normalize_text(category)
+    target = _normalize_text(target, "unknown")
+    severity = _normalize_severity(severity)
+    confidence = _normalize_confidence(confidence)
+    recommendation = _normalize_text(
+        recommendation,
+        "Review this finding manually.",
+    )
+
+    evidence_items = _normalize_evidence(evidence)
+
+    finding_id = _finding_id(title, category, target)
+
+    for existing in findings:
+        if not isinstance(existing, dict):
+            continue
+
+        if existing.get("id") != finding_id:
+            continue
+
+        # Merge new evidence without duplicating existing evidence.
+        current_evidence = _normalize_evidence(
+            existing.get("evidence", [])
+        )
+
+        for item in evidence_items:
+            if item not in current_evidence:
+                current_evidence.append(item)
+
+        existing["evidence"] = current_evidence
+
+        # Keep the highest severity.
+        old_severity = _normalize_severity(
+            existing.get("severity")
+        )
+
+        if (
+            SEVERITY_ORDER[severity]
+            > SEVERITY_ORDER[old_severity]
+        ):
+            existing["severity"] = severity
+
+        # Keep the highest confidence.
+        old_confidence = _normalize_confidence(
+            existing.get("confidence")
+        )
+
+        if (
+            CONFIDENCE_ORDER[confidence]
+            > CONFIDENCE_ORDER[old_confidence]
+        ):
+            existing["confidence"] = confidence
+
+        if (
+            existing.get("recommendation")
+            in (None, "", "Review this finding manually.")
+            and recommendation
+        ):
+            existing["recommendation"] = recommendation
+
+        return existing
+
+    finding = {
+        "id": finding_id,
         "title": title,
         "severity": severity,
         "category": category,
+        "target": target,
         "confidence": confidence,
-        "evidence": evidence,
+        "evidence": evidence_items,
         "recommendation": recommendation,
-    })
+    }
+
+    findings.append(finding)
+
+    return finding
 
 
 def get_result(module_data):
@@ -29,6 +185,7 @@ def get_result(module_data):
         return {}
 
     result = module_data.get("result", {})
+
     return result if isinstance(result, dict) else {}
 
 
@@ -38,16 +195,24 @@ def analyze_findings(modules):
 
     findings = []
 
+    target = _normalize_text(
+        modules.get("target"),
+        "unknown",
+    )
+
     web = get_result(modules.get("web_scanner", {}))
 
     if web:
         if web.get("https") is False:
             add_finding(
-                findings, "HTTPS is not enabled", "HIGH",
+                findings,
+                "HTTPS is not enabled",
+                "HIGH",
                 "Transport Security",
                 "The Web Scanner reported that HTTPS is disabled.",
                 "Enable HTTPS and redirect HTTP traffic to HTTPS.",
                 "HIGH",
+                target,
             )
 
         headers = web.get("missing_headers", [])
@@ -72,23 +237,33 @@ def analyze_findings(modules):
                     severity,
                     "HTTP Security Headers",
                     f"The response did not include the {header} header.",
-                    f"Review whether {header} is appropriate and configure "
-                    "it on the web server or hosting platform.",
+                    (
+                        f"Review whether {header} is appropriate "
+                        "and configure it on the web server "
+                        "or hosting platform."
+                    ),
                     "MEDIUM",
+                    target,
                 )
 
-    tls = get_result(modules.get("ssl_tls_intelligence", {}))
+    tls = get_result(
+        modules.get("ssl_tls_intelligence", {})
+    )
+
     certificate = tls.get("certificate", {})
     connection = tls.get("connection", {})
 
     if isinstance(certificate, dict):
         if certificate.get("currently_valid") is False:
             add_finding(
-                findings, "TLS certificate is not currently valid",
-                "HIGH", "TLS Certificate",
+                findings,
+                "TLS certificate is not currently valid",
+                "HIGH",
+                "TLS Certificate",
                 "The certificate validity check returned false.",
                 "Check the certificate dates and renew or replace it.",
                 "HIGH",
+                target,
             )
 
     if isinstance(connection, dict):
@@ -96,11 +271,17 @@ def analyze_findings(modules):
 
         if version in ("TLSv1", "TLSv1.0", "TLSv1.1"):
             add_finding(
-                findings, "Deprecated TLS protocol version",
-                "HIGH", "TLS Configuration",
-                f"The server negotiated {version}.",
-                "Disable deprecated TLS versions and use TLS 1.2 or TLS 1.3.",
+                findings,
+                "Deprecated TLS protocol version",
                 "HIGH",
+                "TLS Configuration",
+                f"The server negotiated {version}.",
+                (
+                    "Disable deprecated TLS versions "
+                    "and use TLS 1.2 or TLS 1.3."
+                ),
+                "HIGH",
+                target,
             )
 
     email = get_result(
@@ -113,20 +294,29 @@ def analyze_findings(modules):
 
     if isinstance(spf, dict) and spf.get("found") is False:
         add_finding(
-            findings, "SPF record not found", "INFO",
+            findings,
+            "SPF record not found",
+            "INFO",
             "Email Security",
             "No SPF record was returned by the DNS lookup.",
-            "If this domain sends email, publish and validate an SPF record.",
+            (
+                "If this domain sends email, "
+                "publish and validate an SPF record."
+            ),
             "MEDIUM",
+            target,
         )
 
     if isinstance(dmarc, dict) and dmarc.get("found") is False:
         add_finding(
-            findings, "DMARC record not found", "INFO",
+            findings,
+            "DMARC record not found",
+            "INFO",
             "Email Security",
             "No DMARC record was returned by the DNS lookup.",
             "If this domain sends email, consider deploying DMARC.",
             "MEDIUM",
+            target,
         )
 
     if isinstance(dmarc, dict) and dmarc.get("found"):
@@ -134,21 +324,32 @@ def analyze_findings(modules):
 
         if isinstance(policy, str) and policy.lower() == "none":
             add_finding(
-                findings, "DMARC is in monitoring mode", "LOW",
+                findings,
+                "DMARC is in monitoring mode",
+                "LOW",
                 "Email Security",
                 "The DMARC policy is p=none.",
-                "Review DMARC reports and consider a stronger policy "
-                "after validating legitimate mail sources.",
+                (
+                    "Review DMARC reports and consider a stronger "
+                    "policy after validating legitimate mail sources."
+                ),
                 "HIGH",
+                target,
             )
 
     if isinstance(mx, dict) and mx.get("found") is False:
         add_finding(
-            findings, "MX record not found", "INFO",
+            findings,
+            "MX record not found",
+            "INFO",
             "Email Infrastructure",
             "No MX record was returned by the DNS lookup.",
-            "If the domain should receive email, verify its MX configuration.",
+            (
+                "If the domain should receive email, "
+                "verify its MX configuration."
+            ),
             "MEDIUM",
+            target,
         )
 
     for module_name, module_data in modules.items():
@@ -166,6 +367,7 @@ def analyze_findings(modules):
                 f"Module execution status: {status}.",
                 "Review the module error and repeat the analysis.",
                 "HIGH",
+                target,
             )
 
     return findings

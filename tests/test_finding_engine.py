@@ -15,12 +15,8 @@ class TestFindingEngine(unittest.TestCase):
         result = build_analysis({})
 
         self.assertEqual(result["findings"], [])
-        self.assertEqual(
-            result["risk_assessment"]["score"], 0
-        )
-        self.assertEqual(
-            result["risk_assessment"]["level"], "INFO"
-        )
+        self.assertEqual(result["risk_assessment"]["score"], 0)
+        self.assertEqual(result["risk_assessment"]["level"], "INFO")
 
     def test_https_disabled(self):
         modules = {
@@ -34,7 +30,8 @@ class TestFindingEngine(unittest.TestCase):
         self.assertEqual(len(findings), 1)
         self.assertEqual(findings[0]["severity"], "HIGH")
         self.assertEqual(
-            findings[0]["title"], "HTTPS is not enabled"
+            findings[0]["title"],
+            "HTTPS is not enabled",
         )
 
     def test_missing_security_headers(self):
@@ -43,7 +40,7 @@ class TestFindingEngine(unittest.TestCase):
                 "result": {
                     "missing_headers": [
                         "strict-transport-security",
-                        "x-content-type-options"
+                        "x-content-type-options",
                     ]
                 }
             }
@@ -93,7 +90,7 @@ class TestFindingEngine(unittest.TestCase):
                 "result": {
                     "spf": {"found": False},
                     "dmarc": {"found": False},
-                    "mx": {"found": False}
+                    "mx": {"found": False},
                 }
             }
         }
@@ -111,7 +108,7 @@ class TestFindingEngine(unittest.TestCase):
                 "result": {
                     "dmarc": {
                         "found": True,
-                        "policy": "none"
+                        "policy": "none",
                     }
                 }
             }
@@ -138,7 +135,7 @@ class TestFindingEngine(unittest.TestCase):
         findings = [
             {"severity": "CRITICAL"},
             {"severity": "CRITICAL"},
-            {"severity": "CRITICAL"}
+            {"severity": "CRITICAL"},
         ]
 
         risk = calculate_findings_risk(findings)
@@ -146,30 +143,122 @@ class TestFindingEngine(unittest.TestCase):
         self.assertEqual(risk["score"], 100)
         self.assertEqual(risk["level"], "CRITICAL")
 
-    def test_finding_ids_are_sequential(self):
+    def test_finding_id_is_stable(self):
+        first = []
+        second = []
+
+        add_finding(
+            first,
+            "Test finding",
+            "LOW",
+            "Test",
+            "Evidence",
+            "Recommendation",
+            target="example.com",
+        )
+
+        add_finding(
+            second,
+            "Test finding",
+            "LOW",
+            "Test",
+            "Evidence",
+            "Recommendation",
+            target="example.com",
+        )
+
+        self.assertEqual(first[0]["id"], second[0]["id"])
+        self.assertTrue(first[0]["id"].startswith("CW-"))
+
+    def test_duplicate_findings_are_merged(self):
+        findings = []
+
+        first = add_finding(
+            findings,
+            "Test finding",
+            "LOW",
+            "Test",
+            "First evidence",
+            "Recommendation",
+            "LOW",
+            "example.com",
+        )
+
+        second = add_finding(
+            findings,
+            "Test finding",
+            "HIGH",
+            "Test",
+            "Second evidence",
+            "Updated recommendation",
+            "HIGH",
+            "example.com",
+        )
+
+        self.assertEqual(len(findings), 1)
+        self.assertIs(first, second)
+        self.assertEqual(first["severity"], "HIGH")
+        self.assertEqual(first["confidence"], "HIGH")
+        self.assertEqual(
+            first["evidence"],
+            ["First evidence", "Second evidence"],
+        )
+
+    def test_duplicate_evidence_is_not_repeated(self):
         findings = []
 
         add_finding(
             findings,
-            "First finding",
+            "Test finding",
             "LOW",
             "Test",
-            "Evidence",
-            "Recommendation"
+            "Same evidence",
+            "Recommendation",
         )
 
         add_finding(
             findings,
-            "Second finding",
-            "HIGH",
+            "Test finding",
+            "LOW",
             "Test",
-            "Evidence",
-            "Recommendation"
+            "Same evidence",
+            "Recommendation",
         )
 
-        self.assertEqual(findings[0]["id"], "CW-001")
-        self.assertEqual(findings[1]["id"], "CW-002")
-        self.assertEqual(findings[0]["confidence"], "MEDIUM")
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(
+            findings[0]["evidence"],
+            ["Same evidence"],
+        )
+
+    def test_different_targets_are_not_merged(self):
+        findings = []
+
+        add_finding(
+            findings,
+            "Test finding",
+            "LOW",
+            "Test",
+            "Evidence",
+            "Recommendation",
+            target="example.com",
+        )
+
+        add_finding(
+            findings,
+            "Test finding",
+            "LOW",
+            "Test",
+            "Evidence",
+            "Recommendation",
+            target="example.org",
+        )
+
+        self.assertEqual(len(findings), 2)
+        self.assertNotEqual(
+            findings[0]["id"],
+            findings[1]["id"],
+        )
 
     def test_get_result_handles_invalid_input(self):
         self.assertEqual(get_result(None), {})
