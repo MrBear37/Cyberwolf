@@ -94,6 +94,10 @@ def _build_evidence_items(
     source,
     validation_status,
     reliability,
+    http_method=None,
+    http_status=None,
+    url=None,
+    technical_context=None,
 ):
     items = []
 
@@ -103,6 +107,10 @@ def _build_evidence_items(
             source=source,
             validation_status=validation_status,
             reliability=reliability,
+            http_method=http_method,
+            http_status=http_status,
+            url=url,
+            technical_context=technical_context,
         )
         merge_evidence(items, item)
 
@@ -121,6 +129,10 @@ def add_finding(
     source="unknown",
     validation_status="UNVERIFIED",
     reliability="MEDIUM",
+    http_method=None,
+    http_status=None,
+    url=None,
+    technical_context=None,
 ):
     if not isinstance(findings, list):
         raise TypeError("findings must be a list")
@@ -145,6 +157,10 @@ def add_finding(
         source,
         validation_status,
         reliability,
+        http_method=http_method,
+        http_status=http_status,
+        url=url,
+        technical_context=technical_context,
     )
 
     finding_id = _finding_id(title, category, target)
@@ -344,6 +360,10 @@ def analyze_findings(modules):
                     source="web_vulnerability_scanner",
                     validation_status="POTENTIAL",
                     reliability="MEDIUM",
+                    http_method=item.get("http_method"),
+                    http_status=item.get("http_status"),
+                    url=item.get("url"),
+                    technical_context=item.get("technical_context"),
                 )
 
         sql_results = checks.get("sql_error_signatures", [])
@@ -386,6 +406,10 @@ def analyze_findings(modules):
                     source="web_vulnerability_scanner",
                     validation_status="POTENTIAL",
                     reliability="MEDIUM",
+                    http_method=item.get("http_method"),
+                    http_status=item.get("http_status"),
+                    url=item.get("url"),
+                    technical_context=item.get("technical_context"),
                 )
 
     # POST form and JSON vulnerability indicators
@@ -478,6 +502,10 @@ def analyze_findings(modules):
                     source="web_vulnerability_scanner",
                     validation_status="POTENTIAL",
                     reliability="MEDIUM",
+                    http_method=item.get("http_method"),
+                    http_status=item.get("http_status"),
+                    url=item.get("url"),
+                    technical_context=item.get("technical_context"),
                 )
 
     tls = get_result(
