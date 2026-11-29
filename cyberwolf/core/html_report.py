@@ -56,11 +56,66 @@ def build_finding_cards(findings):
     cards = []
 
     for finding in findings:
+        if not isinstance(finding, dict):
+            continue
+
         severity = str(
             finding.get("severity", "INFO")
         ).upper()
 
         css_class = severity_class(severity)
+
+        evidence_items = finding.get("evidence_items", [])
+
+        evidence_html = []
+
+        if isinstance(evidence_items, list):
+            for item in evidence_items:
+                if not isinstance(item, dict):
+                    continue
+
+                status = str(
+                    item.get("validation_status", "UNVERIFIED")
+                ).upper()
+
+                reliability = str(
+                    item.get("reliability", "MEDIUM")
+                ).upper()
+
+                status_class = (
+                    status.lower()
+                    if status in ("CONFIRMED", "POTENTIAL", "UNVERIFIED")
+                    else "unknown"
+                )
+
+                reliability_class = (
+                    reliability.lower()
+                    if reliability in ("LOW", "MEDIUM", "HIGH")
+                    else "unknown"
+                )
+
+                evidence_html.append(f"""
+                <div class="evidence-item">
+                    <p>{safe(item.get("details"))}</p>
+                    <div class="evidence-meta">
+                        <span>Source: {safe(item.get("source"))}</span>
+                        <span>Observed: {safe(item.get("observed_at"))}</span>
+                        <span class="evidence-status {status_class}">
+                            {safe(status)}
+                        </span>
+                        <span class="evidence-reliability {reliability_class}">
+                            Reliability: {safe(reliability)}
+                        </span>
+                    </div>
+                </div>
+                """)
+
+        if evidence_html:
+            evidence_content = "".join(evidence_html)
+        else:
+            evidence_content = (
+                f"<p>{safe(finding.get('evidence'))}</p>"
+            )
 
         cards.append(f"""
         <article class="finding">
@@ -81,7 +136,7 @@ def build_finding_cards(findings):
 
             <div class="detail">
                 <strong>Evidence</strong>
-                <p>{safe(finding.get("evidence"))}</p>
+                {evidence_content}
             </div>
 
             <div class="detail recommendation">
@@ -95,8 +150,7 @@ def build_finding_cards(findings):
         </article>
         """)
 
-    return "\n".join(cards)
-
+    return "\\n".join(cards)
 
 def build_module_rows(modules):
     rows = []
@@ -329,6 +383,58 @@ h2 {{
     color: var(--muted);
     margin-bottom: 0;
     overflow-wrap: anywhere;
+}}
+
+
+.evidence-item {{
+    background: #111b30;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 12px;
+    margin-top: 10px;
+}}
+
+.evidence-item p {{
+    color: var(--muted);
+    overflow-wrap: anywhere;
+    margin: 0 0 10px;
+}}
+
+.evidence-meta {{
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--muted);
+}}
+
+.evidence-status,
+.evidence-reliability {{
+    display: inline-block;
+    padding: 3px 8px;
+    border-radius: 12px;
+    font-weight: bold;
+}}
+
+.confirmed, .high {{
+    background: #174c3c;
+    color: #8ef0c0;
+}}
+
+.potential, .medium {{
+    background: #5a4318;
+    color: #ffd27a;
+}}
+
+.unverified, .low {{
+    background: #263a55;
+    color: #b7d5ff;
+}}
+
+.evidence-status.unknown,
+.evidence-reliability.unknown {{
+    background: #333;
+    color: white;
 }}
 
 .recommendation strong {{
