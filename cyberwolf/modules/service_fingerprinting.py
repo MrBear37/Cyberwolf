@@ -45,6 +45,9 @@ def fingerprint_banner(banner):
         "version": UNKNOWN,
         "banner": normalized[:512],
         "identification": "UNKNOWN",
+        "version_source": "NONE",
+        "version_confidence": "NONE",
+        "version_verified": False,
     }
 
     if not normalized:
@@ -59,6 +62,8 @@ def fingerprint_banner(banner):
                 "product": product,
                 "version": match.group(1),
                 "identification": "BANNER_MATCH",
+                "version_source": "SERVICE_BANNER",
+                "version_confidence": "MEDIUM",
             })
             return result
 

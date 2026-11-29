@@ -160,6 +160,9 @@ def identify_open_port_services(
                 if detected else "UNKNOWN"
             )
             item["detected_version"] = "UNKNOWN"
+            item["version_source"] = "NONE"
+            item["version_confidence"] = "NONE"
+            item["version_verified"] = False
             item["identification"] = (
                 detection.get("identification", "UNKNOWN")
                 if detected else "UNKNOWN"
@@ -198,6 +201,9 @@ def identify_open_port_services(
             item["detected_service"] = fingerprint["service"]
             item["detected_product"] = fingerprint["product"]
             item["detected_version"] = fingerprint["version"]
+            item["version_source"] = fingerprint["version_source"]
+            item["version_confidence"] = fingerprint["version_confidence"]
+            item["version_verified"] = fingerprint["version_verified"]
             item["identification"] = fingerprint["identification"]
             item["service_data_sent"] = detection["data_sent"]
 

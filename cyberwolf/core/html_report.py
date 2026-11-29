@@ -179,6 +179,114 @@ def build_module_rows(modules):
     return "\n".join(rows)
 
 
+
+def build_cve_intelligence(cve_data):
+    if not isinstance(cve_data, dict):
+        return ""
+
+    results = cve_data.get("results", [])
+    if not isinstance(results, list):
+        results = []
+
+    cards = []
+    match_count = 0
+
+    for service in results:
+        if not isinstance(service, dict):
+            continue
+
+        product = safe(service.get("product", "Unknown"))
+        version = safe(service.get("version", "Unknown"))
+        matches = service.get("potential_matches", [])
+
+        if not isinstance(matches, list):
+            continue
+
+        for match in matches:
+            if not isinstance(match, dict):
+                continue
+
+            match_count += 1
+            cve_id = safe(match.get("cve_id", "Unknown"))
+            description = safe(match.get("description", "No description available"))
+            validation = safe(match.get("validation_status", "UNVERIFIED"))
+            version_verified = match.get("version_verified") is True
+
+            cvss = match.get("cvss", {})
+            if not isinstance(cvss, dict):
+                cvss = {}
+
+            score = cvss.get("baseScore", "Unknown")
+            severity = str(cvss.get("severity", "Unknown")).upper()
+            severity_css = severity_class(severity)
+
+            evidence = match.get("evidence", [])
+            if not isinstance(evidence, list):
+                evidence = []
+
+            evidence_rows = []
+            for item in evidence:
+                if not isinstance(item, dict):
+                    continue
+
+                criteria = safe(item.get("criteria", "Not provided"))
+                reason = safe(item.get("reason", "Not provided"))
+                evidence_rows.append(
+                    f'<li><strong>CPE criteria:</strong> {criteria}'
+                    f'<br><strong>Evaluation:</strong> {reason}</li>'
+                )
+
+            evidence_html = (
+                "<ul>" + "".join(evidence_rows) + "</ul>"
+                if evidence_rows else
+                '<p class="muted">No detailed CPE evidence available.</p>'
+            )
+
+            cards.append(f"""
+            <article class="finding cve-card">
+                <div class="finding-top">
+                    <h3>{cve_id}</h3>
+                    <span class="badge {severity_css}">
+                        {safe(severity)}
+                    </span>
+                </div>
+                <p><strong>Product:</strong> {product}</p>
+                <p><strong>Detected version:</strong> {version}</p>
+                <p>{description}</p>
+                <div class="detail">
+                    <p><strong>CVSS score:</strong> {safe(score)}</p>
+                    <p><strong>Validation:</strong> {validation}</p>
+                    <p><strong>Version verified:</strong>
+                        {"Yes" if version_verified else "No"}
+                    </p>
+                    <p class="muted">
+                        This is an intelligence candidate, not a
+                        confirmed vulnerability.
+                    </p>
+                    <strong>CPE Evidence</strong>
+                    {evidence_html}
+                </div>
+            </article>
+            """)
+
+    status = safe(cve_data.get("status", "INDETERMINATE"))
+    validation_status = safe(
+        cve_data.get("validation_status", "UNVERIFIED")
+    )
+
+    content = "".join(cards) if cards else (
+        '<div class="empty">No potential CVE matches were found.</div>'
+    )
+
+    return f"""
+    <h2>CVE Intelligence</h2>
+    <p><strong>Status:</strong> {status}</p>
+    <p><strong>Validation:</strong> {validation_status}</p>
+    <p><strong>Potential matches:</strong> {match_count}</p>
+    {content}
+    """
+
+
 def generate_html_report(report):
     target = report.get("target", {})
     analysis = report.get("analysis", {})
@@ -206,6 +314,24 @@ def generate_html_report(report):
     ip = target.get("resolved_ipv4", "Unknown")
 
     finding_cards = build_finding_cards(findings)
+
+    cve_data = report.get("cve_intelligence")
+    if not isinstance(cve_data, dict):
+        cve_data = {}
+
+    if not cve_data:
+        network_data = report.get("network", {})
+        if isinstance(network_data, dict):
+            cve_wrapper = network_data.get("cve_intelligence", {})
+            if isinstance(cve_wrapper, dict):
+                nested_result = cve_wrapper.get("result")
+                cve_data = (
+                    nested_result
+                    if isinstance(nested_result, dict)
+                    else cve_wrapper
+                )
+
+    cve_section = build_cve_intelligence(cve_data)
     module_rows = build_module_rows(modules)
 
     severity_rows = []
@@ -580,6 +706,8 @@ footer {{
     <h2>Security Findings</h2>
     {finding_cards}
 </section>
+
+{f'<section class="panel">{cve_section}</section>' if cve_section else ''}
 
 <section class="panel">
     <h2>Module Execution</h2>

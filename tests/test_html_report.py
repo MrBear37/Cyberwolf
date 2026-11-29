@@ -106,5 +106,64 @@ class TestHTMLReport(unittest.TestCase):
         self.assertIn("&lt;img", cards)
 
 
+    def test_cve_intelligence_displayed(self):
+        self.report["cve_intelligence"] = {
+            "status": "COMPLETED",
+            "potential_match_count": 1,
+            "validation_status": "UNVERIFIED",
+            "results": [{
+                "product": "OpenSSH",
+                "version": "9.0",
+                "potential_matches": [{
+                    "cve_id": "CVE-2025-12345",
+                    "description": "Test vulnerability",
+                    "cvss": {
+                        "version": "3.1",
+                        "baseScore": 8.1,
+                        "severity": "HIGH",
+                    },
+                    "validation_status": "UNVERIFIED",
+                    "version_verified": False,
+                    "evidence": [{
+                        "criteria": "cpe:2.3:a:openbsd:openssh:9.0:*:*:*:*:*:*:*",
+                    }],
+                }],
+            }],
+        }
+
+        html = generate_html_report(self.report)
+        content = html.read_text(encoding="utf-8")
+
+        self.assertIn("CVE Intelligence", content)
+        self.assertIn("CVE-2025-12345", content)
+        self.assertIn("OpenSSH", content)
+        self.assertIn("UNVERIFIED", content)
+        self.assertIn("Test vulnerability", content)
+
+    def test_cve_description_is_html_escaped(self):
+        self.report["cve_intelligence"] = {
+            "status": "COMPLETED",
+            "potential_match_count": 1,
+            "validation_status": "UNVERIFIED",
+            "results": [{
+                "product": "OpenSSH",
+                "version": "9.0",
+                "potential_matches": [{
+                    "cve_id": "CVE-2025-12345",
+                    "description": "<script>alert(1)</script>",
+                    "validation_status": "UNVERIFIED",
+                    "version_verified": False,
+                    "evidence": [],
+                }],
+            }],
+        }
+
+        html = generate_html_report(self.report)
+        content = html.read_text(encoding="utf-8")
+
+        self.assertNotIn("<script>", content)
+        self.assertIn("&lt;script&gt;", content)
+
+
 if __name__ == "__main__":
     unittest.main()

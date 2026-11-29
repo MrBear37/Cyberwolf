@@ -7,6 +7,7 @@ from cyberwolf.modules.web_scanner import scan_website
 from cyberwolf.modules.web_vulnerability_scanner import scan_web_vulnerabilities
 from cyberwolf.modules.network_scanner import scan_ports
 from cyberwolf.modules.service_detector import identify_open_port_services
+from cyberwolf.modules.cve_analyzer import analyze_detected_services
 from cyberwolf.modules.dns_intelligence import scan_domain
 from cyberwolf.modules.ip_intelligence import scan_ip
 from cyberwolf.modules.ssl_tls_intelligence import scan_tls
@@ -155,6 +156,22 @@ def run_unified_analysis(target):
             validated_target=validated,
         )
         network_result["service_detection"] = service_summary
+
+        # CVE matches are intelligence candidates, not confirmed findings.
+        try:
+            cve_result = analyze_detected_services(
+                network_result.get("open_ports", [])
+            )
+            network_result["cve_intelligence"] = {
+                "status": cve_result.get("status", "INDETERMINATE"),
+                "result": cve_result,
+            }
+        except Exception as error:
+            print(f"[!] CVE Intelligence error: {error}")
+            network_result["cve_intelligence"] = {
+                "status": "ERROR",
+                "error": str(error),
+            }
 
     # 4. DNS Intelligence
     modules["dns_intelligence"] = run_module(

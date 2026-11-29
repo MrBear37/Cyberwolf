@@ -81,5 +81,54 @@ class TestReportConfidence(unittest.TestCase):
                 self.assertEqual(risk["score"], 25)
 
 
+    def test_save_report_includes_cve_intelligence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch(
+                "cyberwolf.core.report_engine.REPORT_DIR",
+                Path(directory),
+            ):
+                cve_data = {
+                    "status": "COMPLETED",
+                    "analyzed_services": 1,
+                    "validation_status": "UNVERIFIED",
+                    "results": [{
+                        "product": "OpenSSH",
+                        "version": "9.0",
+                        "potential_matches": [{
+                            "cve_id": "CVE-2025-12345",
+                            "validation_status": "UNVERIFIED",
+                            "version_verified": False,
+                            "evidence": [{"product": "openssh"}],
+                        }],
+                    }],
+                }
+                scan_result = {
+                    "findings": [],
+                    "network": {
+                        "cve_intelligence": {
+                            "status": "COMPLETED",
+                            "result": cve_data,
+                        }
+                    },
+                }
+
+                filename, _ = save_report(scan_result)
+
+                with open(filename, encoding="utf-8") as file:
+                    report = json.load(file)
+
+                self.assertEqual(
+                    report["cve_intelligence"]["potential_match_count"], 1
+                )
+                self.assertEqual(
+                    report["cve_intelligence"]["results"], cve_data["results"]
+                )
+                self.assertEqual(
+                    report["cve_intelligence"]["validation_status"],
+                    "UNVERIFIED",
+                )
+
+
+
 if __name__ == "__main__":
     unittest.main()
