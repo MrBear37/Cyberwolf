@@ -1,5 +1,6 @@
+
 import json
-import socket
+import ipaddress
 from pathlib import Path
 from datetime import datetime, timezone
 
@@ -13,7 +14,7 @@ from cyberwolf.core.report_engine import save_report
 from cyberwolf.core.finding_engine import build_analysis
 from cyberwolf.core.target_validator import (
     validate_target,
-    TargetValidationError
+    TargetValidationError,
 )
 
 
@@ -47,7 +48,7 @@ def get_module_status(result):
     return "COMPLETED"
 
 
-def run_module(name, function, target):
+def run_module(name, function, target, **kwargs):
     print(f"\n{'=' * 50}")
     print(f"CYBERWOLF MODULE: {name}")
     print(f"{'=' * 50}")
@@ -56,7 +57,7 @@ def run_module(name, function, target):
     previous_files = set(REPORT_DIR.glob("*.json"))
 
     try:
-        result = function(target)
+        result = function(target, **kwargs)
 
         if result is not None:
             return {
@@ -86,23 +87,17 @@ def run_module(name, function, target):
         }
 
 
-def resolve_target_ip(domain):
-    try:
-        addresses = socket.getaddrinfo(
-            domain,
-            None,
-            family=socket.AF_INET,
-            type=socket.SOCK_STREAM
-        )
+def get_validated_ipv4(addresses):
+    for address in addresses:
+        try:
+            parsed_ip = ipaddress.ip_address(address)
 
-        for item in addresses:
-            ip = item[4][0]
+            if isinstance(parsed_ip, ipaddress.IPv4Address):
+                if parsed_ip.is_global:
+                    return str(parsed_ip)
 
-            if ip:
-                return ip
-
-    except socket.gaierror:
-        return None
+        except ValueError:
+            continue
 
     return None
 
@@ -110,17 +105,19 @@ def resolve_target_ip(domain):
 def run_unified_analysis(target):
     try:
         validated = validate_target(target)
+
     except TargetValidationError as error:
         print(f"\n[!] Target rejected: {error}")
         return None
 
     domain = validated["domain"]
+    addresses = validated["addresses"]
 
     print("\n[+] CYBERWOLF UNIFIED ANALYSIS")
     print("[+] Target:", domain)
-    print("[+] Public IP addresses:", ", ".join(validated["addresses"]))
+    print("[+] Public IP addresses:", ", ".join(addresses))
     print("[+] Target validation: PASSED")
-    print("[+] Starting all analysis modules...")
+    print("[+] Starting analysis modules...")
 
     modules = {}
 
@@ -128,7 +125,8 @@ def run_unified_analysis(target):
     web_result = run_module(
         "Web Scanner",
         scan_website,
-        f"https://{domain}"
+        f"https://{domain}",
+        validated_target=validated
     )
 
     if web_result["status"] == "COMPLETED":
@@ -139,6 +137,7 @@ def run_unified_analysis(target):
                 filename, risk = save_report(raw_result)
                 web_result["report"] = str(filename)
                 web_result["risk"] = risk
+
             except Exception as error:
                 web_result["report_error"] = str(error)
 
@@ -152,10 +151,10 @@ def run_unified_analysis(target):
     )
 
     # 3. IP Intelligence
-    target_ip = resolve_target_ip(domain)
+    target_ip = get_validated_ipv4(addresses)
 
     if target_ip:
-        print(f"\n[+] Resolved IPv4: {target_ip}")
+        print(f"\n[+] Using validated IPv4: {target_ip}")
 
         modules["ip_intelligence"] = run_module(
             "IP Intelligence",
@@ -165,7 +164,7 @@ def run_unified_analysis(target):
     else:
         modules["ip_intelligence"] = {
             "status": "SKIPPED",
-            "reason": "Could not resolve an IPv4 address."
+            "reason": "No validated public IPv4 address available."
         }
 
     # 4. SSL/TLS Intelligence
@@ -186,7 +185,8 @@ def run_unified_analysis(target):
     analysis = build_analysis(modules)
 
     completed = sum(
-        1 for item in modules.values()
+        1
+        for item in modules.values()
         if item.get("status") == "COMPLETED"
     )
 
@@ -197,6 +197,7 @@ def run_unified_analysis(target):
         "created_at": datetime.now(timezone.utc).isoformat(),
         "target": {
             "domain": domain,
+            "validated_addresses": addresses,
             "resolved_ipv4": target_ip
         },
         "execution_summary": {
@@ -211,7 +212,7 @@ def run_unified_analysis(target):
     REPORT_DIR.mkdir(exist_ok=True)
 
     timestamp = datetime.now(timezone.utc).strftime(
-        "%Y%m%d_%H%M%S"
+        "%Y%m%d_%H%M%S_%f"
     )
 
     filename = REPORT_DIR / f"unified_{timestamp}.json"
@@ -252,3 +253,7 @@ def run_unified_analysis(target):
     print(f"\n[+] Unified report saved: {filename}")
 
     return report
+
+
+
+

@@ -1,7 +1,14 @@
+from urllib.parse import urlsplit
 
-import urllib.request
-import urllib.error
-from urllib.parse import urlparse
+from cyberwolf.core.target_validator import (
+    validate_target,
+    TargetValidationError,
+)
+from cyberwolf.core.secure_connection import (
+    secure_request,
+    SecureConnectionError,
+)
+
 
 SECURITY_HEADERS = [
     "Strict-Transport-Security",
@@ -9,53 +16,84 @@ SECURITY_HEADERS = [
     "X-Content-Type-Options",
     "X-Frame-Options",
     "Referrer-Policy",
-    "Permissions-Policy"
+    "Permissions-Policy",
 ]
 
 
-def scan_website(url):
-    parsed = urlparse(url)
+def scan_website(url, validated_target=None):
+    """
+    Analyze HTTP security headers using a validated, IP-pinned connection.
 
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        print("Hatali URL!")
-        return None
-
-    request = urllib.request.Request(
-        url,
-        headers={"User-Agent": "Cyberwolf/0.2.0"}
-    )
+    validated_target may be supplied by unified_analysis.
+    If omitted, the target is validated here.
+    """
 
     try:
-        with urllib.request.urlopen(request, timeout=15) as response:
-            headers = response.headers
+        parsed = urlsplit(url)
 
-            missing = [
-                header for header in SECURITY_HEADERS
-                if not headers.get(header)
-            ]
+        if parsed.scheme.lower() not in ("http", "https"):
+            return None
 
-            result = {
-                "url": url,
-                "status_code": response.status,
-                "https": parsed.scheme == "https",
-                "server": headers.get("Server", "Unknown"),
-                "content_type": headers.get("Content-Type", "Unknown"),
-                "missing_headers": missing,
-                "present_headers": [
-                    header for header in SECURITY_HEADERS
-                    if headers.get(header)
-                ]
-            }
+        if not parsed.hostname:
+            return None
 
-            return result
+        if parsed.username or parsed.password:
+            return None
 
-    except urllib.error.HTTPError as error:
-        print(f"HTTP error: {error.code}")
+        if validated_target is None:
+            validated_target = validate_target(parsed.hostname)
 
-    except urllib.error.URLError as error:
-        print(f"Connection error: {error.reason}")
+        response = secure_request(
+            url,
+            validated_target,
+        )
+
+        raw_headers = response.get("headers", {})
+
+        normalized_headers = {
+            str(key).lower(): value
+            for key, value in raw_headers.items()
+        }
+
+        missing = [
+            header
+            for header in SECURITY_HEADERS
+            if not normalized_headers.get(header.lower())
+        ]
+
+        present = [
+            header
+            for header in SECURITY_HEADERS
+            if normalized_headers.get(header.lower())
+        ]
+
+        result = {
+            "url": url,
+            "status_code": response["status_code"],
+            "https": parsed.scheme.lower() == "https",
+            "server": normalized_headers.get("server", "Unknown"),
+            "content_type": normalized_headers.get(
+                "content-type", "Unknown"
+            ),
+            "missing_headers": missing,
+            "present_headers": present,
+            "connected_ip": response.get("connected_ip"),
+            "redirected": response.get("redirected", False),
+            "redirect_location": normalized_headers.get("location"),
+            "body_truncated": response.get("body_truncated", False),
+        }
+
+        return result
+
+    except (
+        TargetValidationError,
+        SecureConnectionError,
+        ValueError,
+        OSError,
+    ) as error:
+        print(f"[Cyberwolf] Scan error: {error}")
+        return None
 
     except Exception as error:
-        print(f"Unexpected error: {error}")
-
-    return None
+        print(f"[Cyberwolf] Unexpected error: {error}")
+        return None

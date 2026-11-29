@@ -1,98 +1,156 @@
 
 import json
-import urllib.request
-import urllib.parse
 from pathlib import Path
 from datetime import datetime, timezone
+from urllib.parse import urlencode
+
+from cyberwolf.core.target_validator import (
+    validate_target,
+    TargetValidationError,
+)
+from cyberwolf.core.secure_connection import (
+    secure_request,
+    SecureConnectionError,
+)
+
+
+DNS_PROVIDER = "cloudflare-dns.com"
 
 DNS_TYPES = {
     "A": 1,
     "AAAA": 28,
     "MX": 15,
     "NS": 2,
-    "TXT": 16
+    "TXT": 16,
 }
 
 
 def query_dns(domain, record_type):
-    params = urllib.parse.urlencode({
+    if record_type not in DNS_TYPES:
+        raise ValueError(f"Unsupported DNS record type: {record_type}")
+
+    validated_provider = validate_target(DNS_PROVIDER)
+
+    params = urlencode({
         "name": domain,
-        "type": record_type
+        "type": record_type,
     })
 
-    url = f"https://cloudflare-dns.com/dns-query?{params}"
+    url = f"https://{DNS_PROVIDER}/dns-query?{params}"
 
-    request = urllib.request.Request(
-        url,
-        headers={
-            "Accept": "application/dns-json",
-            "User-Agent": "Cyberwolf/0.3.0"
-        }
-    )
+    response = secure_request(url, validated_provider)
 
-    with urllib.request.urlopen(request, timeout=15) as response:
-        return json.loads(response.read().decode("utf-8"))
+    if response["status_code"] != 200:
+        raise SecureConnectionError(
+            f"DNS provider returned HTTP {response['status_code']}"
+        )
+
+    try:
+        data = json.loads(response["body"].decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError("Invalid DNS provider response.") from error
+
+    if not isinstance(data, dict):
+        raise ValueError("Unexpected DNS response format.")
+
+    return data
 
 
 def scan_domain(domain):
-    domain = domain.strip().lower().rstrip(".")
+    try:
+        validated_domain = validate_target(domain)
+        domain = validated_domain["domain"]
 
-    if (
-        not domain
-        or len(domain) > 253
-        or any(not label or len(label) > 63 for label in domain.split("."))
-        or any(
-            not all(c.isalnum() or c == "-" for c in label)
-            or label.startswith("-")
-            or label.endswith("-")
-            for label in domain.split(".")
-        )
-    ):
-        print("[!] Invalid domain.")
+    except (TargetValidationError, TypeError, AttributeError) as error:
+        print(f"[!] Invalid domain: {error}")
         return None
 
     print(f"\n[+] DNS analysis: {domain}\n")
 
     results = {}
+    query_details = {}
+    provider_ip = None
 
-    for record_type in DNS_TYPES:
-        try:
-            response = query_dns(domain, record_type)
+    try:
+        provider = validate_target(DNS_PROVIDER)
+        provider_ip = provider["addresses"][0]
+    except TargetValidationError as error:
+        print(f"[!] DNS provider validation failed: {error}")
 
-            answers = response.get("Answer", [])
-
-            results[record_type] = [
-                answer["data"] for answer in answers
-                if answer.get("type") == DNS_TYPES[record_type]
-            ]
-
-            print(f"\n--- {record_type} RECORDS ---")
-
-            if results[record_type]:
-                for record in results[record_type]:
-                    print(f"[+] {record}")
-            else:
-                print("[-] No records returned.")
-
-        except Exception as error:
+        for record_type in DNS_TYPES:
             results[record_type] = []
-            print(f"[!] {record_type} query failed: {error}")
+            query_details[record_type] = {
+                "status": None,
+                "error": str(error),
+                "record_count": 0,
+            }
+
+    if provider_ip is not None:
+        for record_type, record_number in DNS_TYPES.items():
+            try:
+                response = query_dns(domain, record_type)
+
+                answers = response.get("Answer", [])
+
+                records = [
+                    answer["data"]
+                    for answer in answers
+                    if isinstance(answer, dict)
+                    and answer.get("type") == record_number
+                    and "data" in answer
+                ]
+
+                results[record_type] = records
+
+                query_details[record_type] = {
+                    "status": response.get("Status"),
+                    "error": None,
+                    "record_count": len(records),
+                }
+
+                print(f"\n--- {record_type} RECORDS ---")
+
+                if records:
+                    for record in records:
+                        print(f"[+] {record}")
+                else:
+                    print("[-] No records returned.")
+
+                if response.get("Status") != 0:
+                    print(
+                        f"[!] DNS response status: {response.get('Status')}"
+                    )
+
+            except Exception as error:
+                results[record_type] = []
+
+                query_details[record_type] = {
+                    "status": None,
+                    "error": str(error),
+                    "record_count": 0,
+                }
+
+                print(f"[!] {record_type} query failed: {error}")
 
     report = {
         "tool": "Cyberwolf",
-        "version": "0.3.0",
+        "version": "1.2.0",
         "domain": domain,
         "created_at": datetime.now(timezone.utc).isoformat(),
-        "dns_records": results
+        "provider": DNS_PROVIDER,
+        "provider_connected_ip": provider_ip,
+        "dns_records": results,
+        "query_details": query_details,
     }
 
     report_dir = Path("reports")
     report_dir.mkdir(exist_ok=True)
 
-    filename = report_dir / (
-        "dns_" + datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-        + ".json"
+    timestamp = datetime.now(timezone.utc).strftime(
+        "%Y%m%d_%H%M%S_%f"
     )
+
+    filename = report_dir / f"dns_{timestamp}.json"
 
     with filename.open("w", encoding="utf-8") as file:
         json.dump(report, file, indent=4, ensure_ascii=False)
