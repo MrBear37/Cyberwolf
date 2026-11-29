@@ -5,7 +5,10 @@ from cyberwolf.core.risk_engine import (
     SEVERITY_WEIGHTS,
     calculate_findings_risk,
 )
-
+from cyberwolf.core.evidence_engine import (
+    create_evidence,
+    merge_evidence,
+)
 
 SEVERITY_ORDER = {
     "INFO": 0,
@@ -62,7 +65,6 @@ def _finding_id(title, category, target):
     )
 
     digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
-
     return f"CW-{digest[:12].upper()}"
 
 
@@ -71,7 +73,6 @@ def _normalize_severity(severity):
         return "INFO"
 
     severity = severity.strip().upper()
-
     return severity if severity in SEVERITY_WEIGHTS else "INFO"
 
 
@@ -88,6 +89,26 @@ def _normalize_confidence(confidence):
     )
 
 
+def _build_evidence_items(
+    evidence,
+    source,
+    validation_status,
+    reliability,
+):
+    items = []
+
+    for detail in _normalize_evidence(evidence):
+        item = create_evidence(
+            details=detail,
+            source=source,
+            validation_status=validation_status,
+            reliability=reliability,
+        )
+        merge_evidence(items, item)
+
+    return items
+
+
 def add_finding(
     findings,
     title,
@@ -97,6 +118,9 @@ def add_finding(
     recommendation,
     confidence="MEDIUM",
     target="unknown",
+    source="unknown",
+    validation_status="UNVERIFIED",
+    reliability="MEDIUM",
 ):
     if not isinstance(findings, list):
         raise TypeError("findings must be a list")
@@ -104,14 +128,24 @@ def add_finding(
     title = _normalize_text(title)
     category = _normalize_text(category)
     target = _normalize_text(target, "unknown")
+    source = _normalize_text(source, "unknown")
+
     severity = _normalize_severity(severity)
     confidence = _normalize_confidence(confidence)
+
     recommendation = _normalize_text(
         recommendation,
         "Review this finding manually.",
     )
 
-    evidence_items = _normalize_evidence(evidence)
+    evidence_texts = _normalize_evidence(evidence)
+
+    new_evidence_items = _build_evidence_items(
+        evidence_texts,
+        source,
+        validation_status,
+        reliability,
+    )
 
     finding_id = _finding_id(title, category, target)
 
@@ -122,29 +156,33 @@ def add_finding(
         if existing.get("id") != finding_id:
             continue
 
-        # Merge new evidence without duplicating existing evidence.
         current_evidence = _normalize_evidence(
             existing.get("evidence", [])
         )
 
-        for item in evidence_items:
+        for item in evidence_texts:
             if item not in current_evidence:
                 current_evidence.append(item)
 
         existing["evidence"] = current_evidence
 
-        # Keep the highest severity.
+        structured_evidence = existing.get("evidence_items", [])
+
+        if not isinstance(structured_evidence, list):
+            structured_evidence = []
+
+        for item in new_evidence_items:
+            merge_evidence(structured_evidence, item)
+
+        existing["evidence_items"] = structured_evidence
+
         old_severity = _normalize_severity(
             existing.get("severity")
         )
 
-        if (
-            SEVERITY_ORDER[severity]
-            > SEVERITY_ORDER[old_severity]
-        ):
+        if SEVERITY_ORDER[severity] > SEVERITY_ORDER[old_severity]:
             existing["severity"] = severity
 
-        # Keep the highest confidence.
         old_confidence = _normalize_confidence(
             existing.get("confidence")
         )
@@ -171,12 +209,12 @@ def add_finding(
         "category": category,
         "target": target,
         "confidence": confidence,
-        "evidence": evidence_items,
+        "evidence": evidence_texts,
+        "evidence_items": new_evidence_items,
         "recommendation": recommendation,
     }
 
     findings.append(finding)
-
     return finding
 
 
@@ -185,7 +223,6 @@ def get_result(module_data):
         return {}
 
     result = module_data.get("result", {})
-
     return result if isinstance(result, dict) else {}
 
 
@@ -213,6 +250,7 @@ def analyze_findings(modules):
                 "Enable HTTPS and redirect HTTP traffic to HTTPS.",
                 "HIGH",
                 target,
+                source="web_scanner",
             )
 
         headers = web.get("missing_headers", [])
@@ -244,6 +282,7 @@ def analyze_findings(modules):
                     ),
                     "MEDIUM",
                     target,
+                    source="web_scanner",
                 )
 
     tls = get_result(
@@ -264,6 +303,7 @@ def analyze_findings(modules):
                 "Check the certificate dates and renew or replace it.",
                 "HIGH",
                 target,
+                source="ssl_tls_intelligence",
             )
 
     if isinstance(connection, dict):
@@ -282,6 +322,7 @@ def analyze_findings(modules):
                 ),
                 "HIGH",
                 target,
+                source="ssl_tls_intelligence",
             )
 
     email = get_result(
@@ -305,6 +346,7 @@ def analyze_findings(modules):
             ),
             "MEDIUM",
             target,
+            source="email_security_intelligence",
         )
 
     if isinstance(dmarc, dict) and dmarc.get("found") is False:
@@ -317,6 +359,7 @@ def analyze_findings(modules):
             "If this domain sends email, consider deploying DMARC.",
             "MEDIUM",
             target,
+            source="email_security_intelligence",
         )
 
     if isinstance(dmarc, dict) and dmarc.get("found"):
@@ -335,6 +378,7 @@ def analyze_findings(modules):
                 ),
                 "HIGH",
                 target,
+                source="email_security_intelligence",
             )
 
     if isinstance(mx, dict) and mx.get("found") is False:
@@ -350,6 +394,7 @@ def analyze_findings(modules):
             ),
             "MEDIUM",
             target,
+            source="email_security_intelligence",
         )
 
     for module_name, module_data in modules.items():
@@ -368,6 +413,7 @@ def analyze_findings(modules):
                 "Review the module error and repeat the analysis.",
                 "HIGH",
                 target,
+                source=module_name,
             )
 
     return findings
