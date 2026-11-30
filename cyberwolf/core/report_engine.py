@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 from cyberwolf.core.risk_engine import calculate_findings_risk
 from cyberwolf.core.evidence_confidence import assess_findings_confidence
+from cyberwolf.core.finding_engine import analyze_findings
 
 
 REPORT_DIR = Path("reports")
@@ -11,35 +12,22 @@ REPORT_DIR = Path("reports")
 
 def calculate_risk(result):
     """
-    Converts legacy web scan results into structured findings
-    and calculates risk using the shared risk engine.
+    Converts legacy web scan results into canonical findings
+    and calculates risk using the shared finding and risk engines.
     """
     if not isinstance(result, dict):
         raise TypeError("Scan result must be a dictionary.")
 
-    findings = []
+    modules = {
+        "target": result.get("url", "unknown"),
+        "web_scanner": {
+            "status": "COMPLETED",
+            "result": result,
+        },
+    }
 
-    if result.get("https") is False:
-        findings.append({
-            "title": "HTTPS is disabled",
-            "severity": "HIGH",
-            "category": "Transport Security",
-            "evidence": "The target does not use HTTPS.",
-        })
-
-    missing_headers = result.get("missing_headers", [])
-
-    if isinstance(missing_headers, (list, tuple, set)):
-        for header in missing_headers:
-            findings.append({
-                "title": f"Missing security header: {header}",
-                "severity": "MEDIUM",
-                "category": "HTTP Security Headers",
-                "evidence": f"The response is missing the {header} header.",
-            })
-
+    findings = analyze_findings(modules)
     return calculate_findings_risk(findings)
-
 
 def calculate_report_findings_risk(findings):
     """

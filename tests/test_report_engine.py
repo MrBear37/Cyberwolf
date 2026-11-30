@@ -43,9 +43,10 @@ class TestReportEngine(unittest.TestCase):
 
         risk = calculate_risk(result)
 
-        self.assertEqual(risk["score"], 30)
-        self.assertEqual(risk["level"], "MEDIUM")
-        self.assertEqual(risk["severity_counts"]["MEDIUM"], 2)
+        self.assertEqual(risk["score"], 20)
+        self.assertEqual(risk["level"], "LOW")
+        self.assertEqual(risk["severity_counts"]["MEDIUM"], 1)
+        self.assertEqual(risk["severity_counts"]["LOW"], 1)
 
     def test_combined_findings(self):
         result = {
@@ -58,11 +59,11 @@ class TestReportEngine(unittest.TestCase):
 
         risk = calculate_risk(result)
 
-        self.assertEqual(risk["score"], 55)
-        self.assertEqual(risk["level"], "HIGH")
+        self.assertEqual(risk["score"], 45)
+        self.assertEqual(risk["level"], "MEDIUM")
         self.assertEqual(risk["finding_count"], 3)
 
-    def test_score_is_capped_at_100(self):
+    def test_duplicate_headers_are_deduplicated(self):
         result = {
             "https": False,
             "missing_headers": ["header"] * 20,
@@ -70,8 +71,9 @@ class TestReportEngine(unittest.TestCase):
 
         risk = calculate_risk(result)
 
-        self.assertEqual(risk["score"], 100)
-        self.assertEqual(risk["level"], "CRITICAL")
+        self.assertEqual(risk["score"], 30)
+        self.assertEqual(risk["level"], "MEDIUM")
+        self.assertEqual(risk["finding_count"], 2)
 
     def test_invalid_result_type(self):
         with self.assertRaises(TypeError):
